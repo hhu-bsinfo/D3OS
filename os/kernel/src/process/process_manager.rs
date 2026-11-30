@@ -43,7 +43,7 @@ impl ProcessManager {
     /// Create a new process
     pub fn create_process(&mut self, name: String) -> Arc<Process> {
         let kernel_process = self.kernel_process().expect("No kernel process found!");
-        let paging = vmm::clone_address_space(&(kernel_process.virtual_address_space));
+        let paging = vmm::clone_address_space(&kernel_process.virtual_address_space);
         let process = Arc::new(Process::new(paging, name));
         self.active_processes.push(Arc::clone(&process));
         process

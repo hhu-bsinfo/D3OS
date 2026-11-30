@@ -37,15 +37,15 @@ pub struct Process {
 
 
 impl Process {
-    pub fn new(page_tables: Arc<Paging>, name: String) -> Self {
+    pub fn new(page_tables: Paging, name: String) -> Self {
         Self::new_with_id(page_tables, Self::next_id(), name)
     }
     
-    pub fn new_kernel(page_tables: Arc<Paging>) -> Self {
+    pub fn new_kernel(page_tables: Paging) -> Self {
         Self::new_with_id(page_tables, Uuid::nil(), "kernel".into())
     }
     
-    fn new_with_id(page_tables: Arc<Paging>, id: Uuid, name: String) -> Self {
+    fn new_with_id(page_tables: Paging, id: Uuid, name: String) -> Self {
         Self { id, name,
             virtual_address_space: VirtualAddressSpace::new(page_tables), 
             utime: AtomicU64::new(0), // track the time spent in User-Mode

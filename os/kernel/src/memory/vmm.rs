@@ -64,12 +64,12 @@ use crate::memory::vma::{VirtualMemoryArea, VmaType};
 use crate::memory::{MemorySpace, PAGE_SIZE};
 
 /// Clone address space. Used during process creation.
-pub fn clone_address_space(other: &VirtualAddressSpace) -> Arc<Paging> {
-    Arc::new(Paging::from_other(&other.page_tables()))
+pub fn clone_address_space(other: &VirtualAddressSpace) -> Paging {
+    Paging::from_other(&other.page_tables())
 }
 
 /// Create kernel address space. Used during process creation.
-pub fn create_kernel_address_space() -> Arc<Paging> {
+pub fn create_kernel_address_space() -> Paging {
     let address_space = Paging::new(4);
     // map all physical addresses 1:1
     let max_phys_addr = dram::limit();
@@ -79,7 +79,7 @@ pub fn create_kernel_address_space() -> Arc<Paging> {
     };
 
     address_space.map(range, MemorySpace::Kernel, PageTableFlags::PRESENT | PageTableFlags::WRITABLE);
-    Arc::new(address_space)
+    address_space
 }
 
 /// Return the last useable virtual address in canonical form
@@ -104,14 +104,17 @@ pub fn pfr_from_pr_identity(pr: PageRange) -> PhysFrameRange {
 /// All data related to a virtual address space of a process.
 pub struct VirtualAddressSpace {
     virtual_memory_areas: RwLock<BTreeMap<VirtAddr, Arc<VirtualMemoryArea>>>, // sorted by start address of vma
-    page_tables: Arc<Paging>,                                                 // page tables of this address space
-    first_usable_user_addr: VirtAddr,                                         // first usable user address (fixed constant)
-    last_usable_user_addr: VirtAddr,                                          // last usable user address (fixed by cpu model) - inclusive
+    /// page tables of this address space
+    page_tables: Paging,
+    /// first usable user address (fixed constant)
+    first_usable_user_addr: VirtAddr,
+    /// last usable user address (fixed by cpu model) - inclusive
+    last_usable_user_addr: VirtAddr,
 }
 
 impl VirtualAddressSpace {
     /// Initialize a new virtual address space with the given `page_tables`.
-    pub fn new(page_tables: Arc<Paging>) -> Self {
+    pub fn new(page_tables: Paging) -> Self {
         let first_usable_user_addr = VirtAddr::new(crate::consts::USER_SPACE_START as u64);
         let last_usable_user_addr: VirtAddr = VirtAddr::new(last_usable_virtual_address());
 
@@ -127,8 +130,8 @@ impl VirtualAddressSpace {
         self.page_tables.load();
     }
 
-    pub fn page_tables(&self) -> Arc<Paging> {
-        Arc::clone(&self.page_tables)
+    pub fn page_tables(&self) -> &Paging {
+        &self.page_tables
     }
 
     /// Tries to allocate a virtual memory region for `num_pages` pages for the given `space`, `typ`, and `tag` in the address space `self`. \
