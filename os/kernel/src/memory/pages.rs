@@ -15,7 +15,9 @@
 */
 
 use core::cmp::min;
+use core::mem::ManuallyDrop;
 use core::{fmt, ptr};
+use alloc::boxed::Box;
 use log::{debug, info, warn};
 use spin::RwLock;
 use x86_64::instructions::tlb;
@@ -35,7 +37,8 @@ pub fn page_from_u64(addr: u64) -> Result<Page<Size4KiB>, x86_64::structures::pa
 
 /// Address space for a process
 pub struct Paging {
-    root_table: RwLock<*mut PageTable>, // Root page table (pml4)
+    root_table: RwLock<ManuallyDrop<Box<PageTable>>>, // Root page table (pml4)
+    root_table_addr: PhysAddr,          // Physical address of the root table
     depth: usize,                       // Depth of the page table hierarchy
 }
 
@@ -49,10 +52,9 @@ pub fn page_table_index(virt_addr: VirtAddr, level: usize) -> PageTableIndex {
 impl Drop for Paging {
     fn drop(&mut self) {
         let depth = self.depth;
-        let root_table_guard = self.root_table.write();
-        let root_table = unsafe { root_table_guard.as_mut().unwrap() };
+        let mut root_table = self.root_table.write();
 
-        Paging::drop_table(root_table, depth);
+        Paging::drop_table(&mut root_table, depth);
     }
 }
 
@@ -66,7 +68,8 @@ impl Paging {
         }
 
         Self {
-            root_table: RwLock::new(root_table),
+            root_table: RwLock::new(unsafe { ManuallyDrop::new(Box::from_raw(root_table)) }),
+            root_table_addr: table_addr.start_address(),
             depth,
         }
     }
@@ -76,12 +79,10 @@ impl Paging {
         let address_space = Paging::new(other.depth);
 
         {
-            let root_table_guard = address_space.root_table.write();
-            let root_table = unsafe { root_table_guard.as_mut().unwrap() };
-            let other_root_table_guard = other.root_table.read();
-            let other_root_table = unsafe { other_root_table_guard.as_ref().unwrap() };
+            let mut root_table = address_space.root_table.write();
+            let mut other_root_table = other.root_table.read();
 
-            Paging::copy_table(other_root_table, root_table, other.depth);
+            Paging::copy_table(&mut other_root_table, &mut root_table, other.depth);
         }
 
         address_space
@@ -94,11 +95,7 @@ impl Paging {
 
     /// Return physical address of root page table address (pml4) of `self`
     pub(super) fn page_table_address(&self) -> PhysAddr {
-        // Get root table pointer without locking.
-        // We cannot use the lock here, because this function is called by the scheduler.
-        // This is still safe, since we only return an address and not a reference.
-        let root_table = unsafe { self.root_table.as_mut_ptr().read() };
-        PhysAddr::new(root_table as u64)
+        self.root_table_addr
     }
 
     /// Map page range `pages` to the given memory `space` with the given page table entry `flags` \
@@ -107,33 +104,30 @@ impl Paging {
     /// Otherwise the given `frames` are used for the mapping
     pub(super) fn map(&self, pages: PageRange, space: MemorySpace, flags: PageTableFlags) {
         let depth = self.depth;
-        let root_table_guard = self.root_table.write();
-        let root_table = unsafe { root_table_guard.as_mut().unwrap() };
+        let mut root_table = self.root_table.write();
         let frames = PhysFrameRange {
             start: PhysFrame::from_start_address(PhysAddr::zero()).unwrap(),
             end: PhysFrame::from_start_address(PhysAddr::zero()).unwrap(),
         };
-        Paging::map_in_table(root_table, frames, pages, space, flags, depth);
+        Paging::map_in_table(&mut root_table, frames, pages, space, flags, depth);
     }
 
     /// Map a range of `frames` to the given page range `pages` in the given memory `space` with the given page table entry `flags` \
     /// This is only allowed for `space`set to `MemorySpace::User`
     pub(super) fn map_physical(&self, frames: PhysFrameRange, pages: PageRange, space: MemorySpace, flags: PageTableFlags) {
         let depth = self.depth;
-        let root_table_guard = self.root_table.write();
-        let root_table = unsafe { root_table_guard.as_mut().unwrap() };
+        let mut root_table = self.root_table.write();
 
         // Check if the number of frames matches the number of pages
         assert_eq!(frames.end - frames.start, pages.end - pages.start);
-        Paging::map_in_table(root_table, frames, pages, space, flags, depth);
+        Paging::map_in_table(&mut root_table, frames, pages, space, flags, depth);
     }
 
     /// Return physical address for the give a virtual address `addr`
     pub(super) fn translate(&self, addr: VirtAddr) -> Option<PhysAddr> {
         let depth = self.depth;
-        let root_table_guard = self.root_table.read();
-        let root_table = unsafe { (*root_table_guard).as_ref().unwrap() };
-        Paging::translate_in_table(root_table, addr, depth)
+        let root_table = self.root_table.read();
+        Paging::translate_in_table(&root_table, addr, depth)
     }
 
     /// Unmap a range of `pages` from the address space.
@@ -141,30 +135,24 @@ impl Paging {
     pub(super) fn unmap(&self, pages: PageRange, free_physical: bool) {
         let depth = self.depth;
         // Write lock: unmapping clears entries and frees frames and page tables
-        let root_table_guard = self.root_table.write();
-        let root_table = unsafe { root_table_guard.as_mut().unwrap() };
-
-        Paging::unmap_in_table(root_table, pages, depth, free_physical);
+        let mut root_table = self.root_table.write();
+        Paging::unmap_in_table(&mut root_table, pages, depth, free_physical);
     }
 
     /// Set `flags` of page table entries for the give range of `pages``
     pub(super) fn set_flags(&self, pages: PageRange, flags: PageTableFlags) {
         let depth = self.depth;
-        let root_table_guard = self.root_table.write();
-        let root_table = unsafe { root_table_guard.as_mut().unwrap() };
-
-        Paging::set_flags_in_table(root_table, pages, flags, depth);
+        let mut root_table = self.root_table.write();
+        Paging::set_flags_in_table(&mut root_table, pages, flags, depth);
     }
 
     pub fn dump(&self) {
-        // TODO: A read lock should be enough, maybe we can do without unsafe?
-        let root_table_guard = self.root_table.write();
-        let root_table = unsafe { root_table_guard.as_mut().unwrap() };
+        let root_table = self.root_table.read();
         let mut area: PageTableArea = PageTableArea::new(None, 0);
 
         debug!("Dumping page tables");
 
-        Paging::dump_table(root_table, 0, 4, &mut area);
+        Paging::dump_table(&root_table, 0, 4, &mut area);
     }
 
     fn dump_table(table: &PageTable, base_address: usize, level: usize, area: &mut PageTableArea) {

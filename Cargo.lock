@@ -852,7 +852,7 @@ dependencies = [
 [[package]]
 name = "llfree"
 version = "0.2.0"
-source = "git+https://github.com/luhsra/llfree-rs?rev=da75cc496c5dfcaac84a2814f12477a0b1bca3ba#da75cc496c5dfcaac84a2814f12477a0b1bca3ba"
+source = "git+https://github.com/luhsra/llfree-rs?rev=4990fc7c0d6c138da8d1dd899888c8d7acb783a0#4990fc7c0d6c138da8d1dd899888c8d7acb783a0"
 dependencies = [
  "bitfield-struct",
  "log",
