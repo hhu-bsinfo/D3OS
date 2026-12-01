@@ -13,6 +13,8 @@ bench = false
 
 [dependencies]
 # Local dependencies
-runtime = { path = "../../library/runtime" }
 concurrent = { path = "../../library/concurrent" }
 ime = { path = "../../library/ime", features = ["pinyin"] }
+
+[target.'cfg(target_os = "none")'.dependencies]
+runtime = { path = "../../library/runtime" }

@@ -4,7 +4,7 @@ extern crate alloc;
 
 mod chinese_pinyin;
 
-#[cfg(not(test))]
+#[cfg(all(not(test), target_os = "none"))]
 use runtime as _;
 
 #[cfg(not(test))]
