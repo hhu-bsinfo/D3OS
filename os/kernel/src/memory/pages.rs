@@ -267,45 +267,53 @@ impl Paging {
         total_allocated_pages
     }
 
-    /// Teil von `pages`, der in den Eintrag von `pages.start` auf Ebene `level` fällt
+    /// Helper function for `unmap_in_table`
+    /// Calculates for the given the range `pages` what is covered by the page-table entry 
+    /// The covered range is returned (may be all, 0, or a subrange)
     fn part_in_entry(pages: PageRange, level: usize) -> PageRange {
-        let per_entry = 1u64 << (9 * (level - 1)); // Seiten pro Eintrag
-        let offset = (pages.start.start_address().as_u64() >> 12) & (per_entry - 1);
-        let len = (per_entry - offset).min(pages.end - pages.start);
-        PageRange {
+        let per_entry = 1u64 << (9 * (level - 1)); // Total number of pages covered by one entry on this level i = 512^i entries 
+        let offset = (pages.start.start_address().as_u64() >> 12) & (per_entry - 1); // Offset within this entry, 0 = start)
+        let len = (per_entry - offset).min(pages.end - pages.start); // number of pages covered by this entry
+        PageRange { // the covered range to be returned
             start: pages.start,
             end: pages.start + len,
         }
     }
 
-    /// Internal recursive function to unmap a range of `pages` where `free_phyisical` defines if frame should be freed.
+    /// Internal recursive function to unmap a range of `pages` where `free_physical` defines if frame should be freed.
     fn unmap_in_table(table: &mut PageTable, pages: PageRange, level: usize, free_physical: bool) {
-        let mut rest = pages;
-        while rest.start < rest.end {
-            let part = Self::part_in_entry(rest, level);
+        let mut rest = pages;   // Pages to be unmapped; rest.start is the current position, advancing forward
+
+        while rest.start < rest.end {  // Loop as long as pages are left to be unmapped
+            let part = Self::part_in_entry(rest, level); // Part of `rest` that lies inside the entry of rest.start
             let entry = &mut table[page_table_index(part.start.start_address(), level)];
 
+            // Only used entries need work; empty entries are skipped (but belong to the range to be unmapped)
             if !entry.is_unused() {
-                if level > 1 {
+                if level > 1 { // higher level?
                     let next = unsafe { &mut *(entry.addr().as_u64() as *mut PageTable) };
-                    Paging::unmap_in_table(next, part, level - 1, free_physical);
-                    if Paging::is_table_empty(next) {
-                        let frame = PhysFrame::from_start_address(entry.addr()).unwrap();
+                    Paging::unmap_in_table(next, part, level - 1, free_physical); // next level
+                    if Paging::is_table_empty(next) { // Is the lower page table completely empty now?
+                        let frame = PhysFrame::from_start_address(entry.addr()).unwrap(); // remember frame
                         entry.set_unused();
-                        tlb::flush(part.start.start_address()); // flush potential TLB entry
+                        tlb::flush(part.start.start_address());
                         memory::free_frames(PhysFrameRange { start: frame, end: frame + 1 });
                     }
-                } else {
+                } else { // lowest level
+                    // Remember the frame of the page before the entry is cleared
                     let frame = PhysFrame::from_start_address(entry.addr()).unwrap();
+                    // Unmap the page
                     entry.set_unused();
-                    tlb::flush(part.start.start_address()); // remove potential TLB entry
+                    // Remove the old translation from the TLB of this core
+                    tlb::flush(part.start.start_address());
+                    // Should the physical frames be freed?
                     if free_physical {
+                        // Give the frame back to the allocator
                         memory::free_frames(PhysFrameRange { start: frame, end: frame + 1 });
                     }
                 }
             }
-
-            rest.start = part.end; // immer weiter, auch wenn der Eintrag leer war
+            rest.start = part.end; // Always move on by the part of this entry, even if the entry was empty
         }
     }
 
@@ -335,9 +343,9 @@ impl Paging {
 
     /// Internal recursive function to set `flags` in page table entries for a range of `pages`.
     fn set_flags_in_table(table: &mut PageTable, pages: PageRange, flags: PageTableFlags, level: usize) {
-        let mut rest = pages;
-        while rest.start < rest.end {
-            let part = Paging::part_in_entry(rest, level);
+        let mut rest = pages;   // Pages to be unmapped; rest.start is the current position, advancing forward
+        while rest.start < rest.end { // Loop as long as pages are left to be unmapped
+            let part = Paging::part_in_entry(rest, level);  // Part of `rest` that lies inside the entry of rest.start
             let entry = &mut table[page_table_index(part.start.start_address(), level)];
 
             if !entry.is_unused() {
@@ -350,7 +358,7 @@ impl Paging {
                 }
             }
 
-            rest.start = part.end; // always move on, even if the entry was empty
+            rest.start = part.end; // Always move on by the part of this entry, even if the entry was empty
         }
     }
 
@@ -413,14 +421,7 @@ impl Paging {
                 if entry.flags().contains(PageTableFlags::PRESENT) {
                     // Already mapped?
                     debug!("map_user: page {:?} is already mapped, keeping its frame", pages.start + count as u64);
-                } else {
-                    // Entry still holds a frame but is not present (flags without PRESENT):
-                    // reuse its frame and make it present again, otherwise a page fault
-                    // on this page would repeat forever.
-                    // No TLB flush needed, the CPU does not cache non-present entries.
-                    let frame_addr = entry.addr();
-                    entry.set_addr(frame_addr, flags);
-                }
+                } 
                 continue;
             }
             let phys_frame = memory::alloc_frames(1).start;
