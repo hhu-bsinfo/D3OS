@@ -14,6 +14,7 @@ use crate::device::pit::Timer;
 use crate::device::ps2::{Keyboard, Mouse};
 use crate::device::{cpu, virtio};
 use crate::device::serial::SerialPort;
+use crate::log_screen;
 use crate::interrupt::interrupt_dispatcher;
 use crate::memory::nvmem::Nfit;
 use crate::memory::pages::page_table_index;
@@ -67,6 +68,9 @@ unsafe extern "C" {
 }
 
 const BOOT_TO_GUI: bool = false; // Immediately start the GUI instead of terminal (Debug)
+// before: const BOOT_LOG_TO_SCREEN: bool = true;
+// Show log messages on the screen during boot (removed before the terminal starts), enabled by feature "log_screen"
+const BOOT_LOG_TO_SCREEN: bool = cfg!(feature = "log_screen");
 
 /// First Rust function called from assembly code `boot.asm` \
 ///   `multiboot2_magic` is the magic number read from 'eax' \
@@ -77,6 +81,16 @@ pub extern "C" fn start(multiboot2_magic: u32, multiboot2_addr: *const BootInfor
     log::set_logger(logger())
         .map(|()| log::set_max_level(LevelFilter::Info))
         .expect("Failed to initialize logger!");
+
+    // Show log messages on the screen right from the start (no heap needed).
+    // The framebuffer address comes from the multiboot2 information.
+    if BOOT_LOG_TO_SCREEN && multiboot2_magic == multiboot2::MAGIC {
+        if let Ok(boot_info) = unsafe { BootInformation::load(multiboot2_addr) } {
+            if let Some(Ok(fb)) = boot_info.framebuffer_tag() {
+                log_screen::init(fb.address() as *mut u8, fb.pitch(), fb.width(), fb.height(), fb.bpp());
+            }
+        }
+    }
 
     // Log messages and panics are now working, but cannot use format string until the heap is initialized later on
     info!("Welcome to D3OS early boot environment!");
@@ -188,6 +202,8 @@ pub extern "C" fn start(multiboot2_magic: u32, multiboot2_addr: *const BootInfor
 
     // Create kernel process (and initialize virtual memory management)
     info!("Create kernel process and initialize paging");
+    // The kernel page tables map the framebuffer only later (kernel_map_devm_identity below)
+    log_screen::pause();
     let kernel_process = process_manager().write().create_kernel_process(kernel_image_region, heap_region);
     kernel_process.virtual_address_space.page_tables().dump();
     kernel_process.virtual_address_space.load_address_space();
@@ -215,6 +231,9 @@ pub extern "C" fn start(multiboot2_magic: u32, multiboot2_addr: *const BootInfor
     init_lfb_info(fb_info.address(), fb_info.pitch(), fb_info.width(), fb_info.height(), fb_info.bpp());
     // Initialize framebuffer (For window_manager)
     init_lfb(fb_info.address() as *mut u8, fb_info.pitch(), fb_info.width(), fb_info.height(), fb_info.bpp());
+
+    // The framebuffer is mapped again: continue printing log messages on the screen
+    log_screen::resume();
 
     // Dumping basic infos
     info!("Welcome to D3OS!");
@@ -384,6 +403,9 @@ pub extern "C" fn start(multiboot2_magic: u32, multiboot2_addr: *const BootInfor
         }
     }
     scheduler().ready(Thread::new_kernel_thread(cleanup, "cleanup"));
+
+    // The terminal_emulator or window_manager take over the screen now: stop logging to it
+    log_screen::disable();
 
     if BOOT_TO_GUI {
         // Create and register the 'window_manager' thread in the scheduler

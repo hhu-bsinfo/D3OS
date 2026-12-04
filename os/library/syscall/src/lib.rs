@@ -99,6 +99,7 @@ pub enum SystemCall {
     IpcReceiveBlocking,
     IpcDelete,
     Unlink,
+    ReadKernelLog,
 }
 
 pub const NUM_SYSCALLS: usize = mem::variant_count::<SystemCall>() as usize;

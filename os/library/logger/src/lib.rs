@@ -5,6 +5,8 @@ extern crate alloc;
 use alloc::format;
 use log::{Level, Log, Metadata, Record};
 use syscall::{SystemCall, syscall};
+#[cfg(feature = "userspace")]
+use syscall::return_vals::Errno;
 
 #[cfg(feature = "userspace")]
 use spin::Once;
@@ -66,4 +68,12 @@ impl Default for Logger {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Copy the kernel log (oldest to newest, including ANSI color codes) into `buf`. \
+/// If `buf` is too small, the newest part is copied. \
+/// Returns the number of bytes copied or `Err(errno)`.
+#[cfg(feature = "userspace")]
+pub fn read_kernel_log(buf: &mut [u8]) -> Result<usize, Errno> {
+    syscall(SystemCall::ReadKernelLog, &[buf.as_mut_ptr() as usize, buf.len()])
 }

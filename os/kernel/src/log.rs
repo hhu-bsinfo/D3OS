@@ -7,6 +7,7 @@
    ║ Author: Fabian Ruhland & Niklas Sombert, HHU                            ║
    ╚═════════════════════════════════════════════════════════════════════════╝
 */
+use crate::log_screen;
 use crate::device::serial;
 use crate::device::serial::ComPort;
 use crate::device::serial::SerialPort;
@@ -80,6 +81,8 @@ impl log::Log for Logger {
                 let was_full = queue.remaining() == 0;
                 while let Some(message) = queue.pop_ref() {
                     write_message_to_all_streams(&message, &streams);
+                    // also print on the screen during boot (no-op when the boot screen is off)
+                    log_screen::write_str(&message);
                 }
                 if was_full {
                     write_message_to_all_streams("*** log buffer full; some messages have been dropped ***\n", &streams);
@@ -87,30 +90,32 @@ impl log::Log for Logger {
             }
         } else {
             // we're very early in the boot process, we might not even have a heap yet
-            // so just try to write to the serial port
+            // so just try to write to the serial port (and to the boot screen, if active)
+            // this could become garbled if we had multiple threads,
+            // but we do not have them at this point
+            let mut const_string: ConstString<256> = ConstString::new();
+
+            let systime = if allocator().is_initialized() && !allocator().is_locked() {
+                timer().systime_ms()
+            } else {
+                0
+            };
+            let seconds = systime / 1000;
+            let fraction = systime % 1000;
+            writeln!(
+                const_string,
+                "{}[{}.{:0>3}]{}[{}]{}[{}:{:0>3}]{} {}",
+                ansi::FOREGROUND_CYAN, seconds, fraction, ansi_color(level),
+                level_token(level),ansi::FOREGROUND_MAGENTA, file, line,
+                ansi::FOREGROUND_DEFAULT, record.args()
+            ).unwrap();
+            let text = const_string.as_str().unwrap_or("UTF-8 error in log message!");
+
             if let Some(serial) = &self.serial {
-                // this could become garbled if we had multiple threads,
-                // but we do not have them at this point
-
-                let mut const_string: ConstString<256> = ConstString::new();
-
-                let systime = if allocator().is_initialized() && !allocator().is_locked() {
-                    timer().systime_ms()
-                } else {
-                    0
-                };
-                let seconds = systime / 1000;
-                let fraction = systime % 1000;
-                writeln!(
-                    const_string,
-                    "{}[{}.{:0>3}]{}[{}]{}[{}:{:0>3}]{} {}",
-                    ansi::FOREGROUND_CYAN, seconds, fraction, ansi_color(level),
-                    level_token(level),ansi::FOREGROUND_MAGENTA, file, line,
-                    ansi::FOREGROUND_DEFAULT, record.args()
-                ).unwrap();
-
-                serial.write_str(const_string.as_str().unwrap_or("UTF-8 error in log message!"));
+                serial.write_str(text);
             }
+            // also print on the screen during boot (no-op when the boot screen is off)
+            log_screen::write_str(text);
         }
     }
 

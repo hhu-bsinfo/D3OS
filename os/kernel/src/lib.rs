@@ -68,6 +68,7 @@ pub mod boot;
 pub mod consts;
 pub mod interrupt;
 pub mod log;
+pub mod log_screen;
 pub mod memory;
 pub mod naming;
 pub mod network;

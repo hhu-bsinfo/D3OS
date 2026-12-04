@@ -28,7 +28,7 @@ use super::sys_concurrent::{
 };
 use super::sys_graphic::{sys_get_graphic_resolution, sys_write_graphic};
 use super::sys_input::{sys_read_keyboard, sys_read_mouse};
-use super::sys_logger::sys_log;
+use super::sys_logger::{sys_log, sys_read_kernel_log};
 use super::sys_naming::{
     sys_close, sys_cd, sys_cwd, sys_mkdir, sys_mkfifo, sys_open, sys_read,
     sys_readdir, sys_seek, sys_touch, sys_unlink, sys_write,
@@ -146,6 +146,7 @@ impl SyscallTable {
                 sys_ipc_receive_blocking as *const _,
                 sys_ipc_delete as *const _,
                 sys_unlink as *const _,
+                sys_read_kernel_log as *const _,
             ],
         }
     }

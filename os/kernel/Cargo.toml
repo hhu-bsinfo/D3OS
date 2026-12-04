@@ -14,9 +14,10 @@ bench = false
 
 [features]
 virtio_tests = []
-default = ["frame_alloc_lockfree"]
+default = ["frame_alloc_lockfree", "log_screen"]
 frame_alloc_lockfree = []
 frame_alloc_locking = []
+log_screen = []
 
 [dependencies]
 # Local dependencies
