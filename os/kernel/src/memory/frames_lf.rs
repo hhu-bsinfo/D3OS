@@ -25,7 +25,7 @@ use x86_64::structures::paging::Size4KiB;
 use x86_64::structures::paging::{PhysFrame, frame::PhysFrameRange};
 use llfree::{Alloc, Classing, FrameId, Init, LLFree, MetaData, Request, TREE_ORDER};
 
-use crate::memory::{PAGE_SIZE, dram};
+use crate::memory::{PAGE_SIZE, mem_map};
 
 
 /// params: (order, core_nr) -> Request
@@ -39,7 +39,7 @@ const CORE_NR: usize = 0; // to be replaced later
 pub fn init() {
     PAGE_FRAME_ALLOCATOR.call_once(|| {
         let cores = 1;
-        let num_frames = dram::limit() as usize / PAGE_SIZE;
+        let num_frames = mem_map::available_end() as usize / PAGE_SIZE;
 
         debug!("Initializing new page frame allocator with {} frames for {} cores", num_frames, cores);
 
@@ -91,7 +91,7 @@ pub fn allocator_locked() -> bool {
 
 /// Remove reserved memory regions
 fn finalize() {
-    let free = dram::get_all_reserved();
+    let free = mem_map::get_all_reserved();
     for r in free.iter() {
         let start_addr = r.start.as_u64();
         let len = r.end.as_u64().saturating_sub(start_addr);

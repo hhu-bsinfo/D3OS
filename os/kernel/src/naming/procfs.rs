@@ -28,7 +28,7 @@ use super::traits::{DirectoryObject, FileObject, FileSystem, NamedObject};
 
 use crate::process_manager;
 use crate::device::apic::now_ticks;
-use crate::memory::dram;
+use crate::memory::mem_map;
 
 use alloc::format;
 
@@ -365,7 +365,7 @@ impl FileObject for ProcMemInfoFile {
         // fill the File with Data
         let mut content = String::new();
 
-        content.push_str(&format!("{} \n", dram::limit()));
+        content.push_str(&format!("{} \n", mem_map::available_end()));
 
         let data = content.as_bytes();
 

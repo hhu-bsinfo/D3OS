@@ -1,13 +1,13 @@
 /* ╔═════════════════════════════════════════════════════════════════════════╗
-   ║ Module: dram                                                            ║
+   ║ Module: mem_map                                                         ║
    ╟─────────────────────────────────────────────────────────────────────────╢
    ║ This module provides functions for collecting information regarding     ║
    ║ available and reserved physical memory regions from EFI during boot     ║
    ║ time. After the kernel heap and page frame allocator are setup this     ║ 
-   ║ module is no longer used.                                               ║
+   ║ module is no longer used exception `available_end`.                     ║
    ║                                                                         ║
    ║ Public functions:                                                       ║
-   ║   - limit             highest dram address on this system               ║
+   ║   - available_end     highest available DRAM address - 1                ║
    ║   - insert_available  insert a available dram region                    ║
    ║   - insert_reserved   insert a reserved dram region                     ║
    ║   - finalize          remove reserved regions from available regions    ║
@@ -16,12 +16,12 @@
    ║   - get_all_reserved  get a ro view into the finalized reserved regions ║
    ║   - get_all_available get a ro view into the finalized avail. regions   ║
    ╟─────────────────────────────────────────────────────────────────────────╢
-   ║ Author: Michael Schoettner, Univ. Duesseldorf, 2.4.2026                 ║
+   ║ Author: Michael Schoettner, Univ. Duesseldorf, 22.12.2026               ║
    ╚═════════════════════════════════════════════════════════════════════════╝
 */
 use core::ops::DerefMut;
 use core::sync::atomic::{AtomicU64, AtomicBool, Ordering};
-use log::info;
+use log::{info,debug};
 use spin::{Mutex,MutexGuard};
 use x86_64::PhysAddr;
 use x86_64::structures::paging::{PhysFrame, frame::PhysFrameRange};
@@ -29,12 +29,12 @@ use x86_64::structures::paging::{PhysFrame, frame::PhysFrameRange};
 use crate::memory::PAGE_SIZE;
 
 
-static DRAM_LIMIT: AtomicU64 = AtomicU64::new(0); // Highest physical address of the DRAM
-static DRAM_FINALIZED: AtomicBool = AtomicBool::new(false);
+static DRAM_END: AtomicU64 = AtomicU64::new(0); // Highest available DRAM address - 1
+static DRAM_FINALIZED: AtomicBool = AtomicBool::new(false); // No changes after this is `true`
 
-/// Get the highest physical dram address + 1
-pub fn limit() -> u64 {
-    DRAM_LIMIT.load(Ordering::SeqCst)
+/// Highest available DRAM address - 1
+pub fn available_end() -> u64 {
+    DRAM_END.load(Ordering::SeqCst)
 }
 
 
@@ -67,7 +67,8 @@ static AVAILABLE_REGIONS: Mutex<RegionSet> = Mutex::new(EMPTY_REGION_SET);
 static RESERVED_REGIONS: Mutex<RegionSet> = Mutex::new(EMPTY_REGION_SET);
 
 
-/// Insert a available physical memory region (retrieved from EFI) into the available region set
+/// Insert an available DRAM memory region (retrieved from EFI) into the available region set
+/// Must not be called for physical device memory
 pub fn insert_available(region: PhysFrameRange) {
     if DRAM_FINALIZED.load(Ordering::Acquire) {
         panic!("available: DRAM regions have already been finalized");
@@ -75,7 +76,9 @@ pub fn insert_available(region: PhysFrameRange) {
     
     let mut available = AVAILABLE_REGIONS.lock();
 
-    // Make sure, the first page is not inserted to avoid null pointer panics
+    DRAM_END.fetch_max(region.end.start_address().as_u64(), Ordering::SeqCst);
+
+    // Make sure, the first page frame is not inserted to avoid null pointer panics
     if region.start.start_address().as_u64() == 0 {
         if region.end.start_address().as_u64() <= PAGE_SIZE as u64 {
             // This region is too small to be useful, skip it entirely
@@ -100,14 +103,9 @@ pub fn insert_reserved(region: PhysFrameRange) {
 
 
 /// Internal function for actual inserting a region into a RegionSet.
-/// 
-/// This is called both before and after finalization.
 fn insert_region(set: &mut RegionSet, new_region: PhysFrameRange) {
     let start = new_region.start.start_address();
     let end = new_region.end.start_address(); // exclusive
-
-    // Update the physical limit if this region extends beyond the current limit.
-    DRAM_LIMIT.fetch_max(end.as_u64(), Ordering::SeqCst);
 
     let regions = &mut set.regions;
     let mut count = set.count;
@@ -133,8 +131,6 @@ fn insert_region(set: &mut RegionSet, new_region: PhysFrameRange) {
     count += 1;
 
     // Merge overlapping or adjacent regions in-place.
-    //
-    // For half-open regions [a, b) and [c, d), they overlap or touch iff c <= b.
     let mut write = 0;
     for read in 1..count {
         let current = regions[write];
@@ -185,7 +181,6 @@ fn finalize_available_regions() {
     let mut result_count = 0usize;
 
     // Helper to append a region to `result`.
-    //
     // We only emit non-empty half-open regions [start, end).
     let mut push_region = |start: PhysAddr, end: PhysAddr| {
         if start.as_u64() >= end.as_u64() {
@@ -277,7 +272,7 @@ fn finalize_reserved_regions() {
         panic!("reserved: DRAM not finalized yet");
     }
 
-    let dram_limit = DRAM_LIMIT.load(Ordering::Acquire);
+    let dram_limit = DRAM_END.load(Ordering::Acquire);
     let available = AVAILABLE_REGIONS.lock();
     let mut reserved = RESERVED_REGIONS.lock();
 
@@ -341,14 +336,11 @@ fn finalize_reserved_regions() {
     }
 }
 
-/// Allocate `num_frames` contiguous page frames from the first fitting region.
+
+/// Allocate `num_frames` contiguous page frames from the first fitting region. \
 /// This function is only used to allocate the kernel heap during booting. \
-/// This is necessary because the page frame allocator needs a heap for its initialization to store its metadata. \
-/// So we need a kernel heap first.
-///
-/// Returns a half-open physical frame range: [start, end) on success, or `None` if no fitting region is found.
-/// 
-/// This function can only be called after finalization.
+/// This is necessary because the lock-free page frame allocator needs for its \
+/// initialization meta data to be allocated. 
 pub fn boot_alloc(num_frames: usize) -> Option<PhysFrameRange> {
     assert!(num_frames > 0, "alloc: num_frames must be > 0");
     if !DRAM_FINALIZED.load(Ordering::Acquire) {
@@ -422,10 +414,9 @@ pub fn boot_alloc(num_frames: usize) -> Option<PhysFrameRange> {
 
 /// Dump the DRAM region state to the log.
 pub fn dump() {
-    info!("DRAM information");
-    info!("   limit: {:#x}", DRAM_LIMIT.load(Ordering::SeqCst));
+    info!("Memory map information, dram end at {:#x}", DRAM_END.load(Ordering::SeqCst));
 
-    info!("   available frame regions:");
+    debug!("   available frame regions:");
     {
         let available = AVAILABLE_REGIONS.lock();
 
@@ -440,7 +431,7 @@ pub fn dump() {
             let end = region.end.as_u64();
             let num_frames = (end - start) / PAGE_SIZE as u64;
 
-            info!(
+            debug!(
                 "      [{:#10x} - {:#10x}), #frames: [{}]",
                 start,
                 end,
@@ -449,7 +440,7 @@ pub fn dump() {
         }
     }
 
-    info!("   reserved frame regions:");
+    debug!("   reserved frame regions:");
     {
         let reserved = RESERVED_REGIONS.lock();
 
@@ -464,7 +455,7 @@ pub fn dump() {
             let end = region.end.as_u64();
             let num_frames = (end - start) / PAGE_SIZE as u64;
 
-            info!(
+            debug!(
                 "      [{:#10x} - {:#10x}), #frames: [{}]",
                 start,
                 end,

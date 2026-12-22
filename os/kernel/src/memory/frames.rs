@@ -25,11 +25,11 @@ use x86_64::structures::paging::frame::PhysFrameRange;
 use x86_64::structures::paging::PhysFrame;
 
 use crate::memory::PAGE_SIZE;
-use crate::memory::dram;
+use crate::memory::mem_map;
 
 /// Initialize the page frame allocator with all available memory regions obtained during the boot process.
 pub(super) fn init() {
-    let free = dram::get_all_available();
+    let free = mem_map::get_all_available();
     for r in free.iter() {
         let start_addr = r.start.as_u64();
         let len = r.end.as_u64().saturating_sub(start_addr);

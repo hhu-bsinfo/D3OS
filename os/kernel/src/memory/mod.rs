@@ -9,7 +9,7 @@ pub mod frames;
 pub mod frames_lf;
 
 pub mod nvmem;
-pub mod dram;
+pub mod mem_map;
 pub mod shm;
 
 pub mod heap;

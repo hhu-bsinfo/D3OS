@@ -57,7 +57,7 @@ use x86_64::structures::paging::{Page, PageTableFlags, Size4KiB};
 
 use crate::cpu;
 use crate::memory;
-use crate::memory::dram;
+use crate::memory::mem_map;
 use crate::memory::pages;
 use crate::memory::pages::Paging;
 use crate::memory::vma::{VirtualMemoryArea, VmaType};
@@ -72,7 +72,7 @@ pub fn clone_address_space(other: &VirtualAddressSpace) -> Paging {
 pub fn create_kernel_address_space() -> Paging {
     let address_space = Paging::new(4);
     // map all physical addresses 1:1
-    let max_phys_addr = dram::limit();
+    let max_phys_addr = mem_map::available_end();
     let range = PageRange {
         start: Page::containing_address(VirtAddr::zero()),
         end: Page::containing_address(VirtAddr::new(max_phys_addr)),
