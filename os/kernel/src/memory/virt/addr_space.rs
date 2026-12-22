@@ -1,5 +1,5 @@
 /* ╔═════════════════════════════════════════════════════════════════════════╗
-   ║ Module: virtual memory management                                       ║
+   ║ Module: addr_space (virtual memory management)                          ║
    ╟─────────────────────────────────────────────────────────────────────────╢
    ║ Functions related to a virtual memory management of a process address   ║
    ║ space. This includes managing virtual memory areas, allocating frames   ║

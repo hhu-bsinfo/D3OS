@@ -1,31 +1,35 @@
-pub mod vmm;
-pub mod vma;
-pub mod pages;
+/* ╔═════════════════════════════════════════════════════════════════════════╗
+   ║ Module: memory                                                          ║
+   ╟─────────────────────────────────────────────────────────────────────────╢
+   ║ Memory management, in three layers:                                     ║
+   ║   - phys     physical memory                                            ║
+   ║   - virt     virtual memory                                             ║
+   ║   - kalloc   kernel heap and stacks                                     ║
+   ╚═════════════════════════════════════════════════════════════════════════╝
+*/
+pub mod phys;
+pub mod virt;
+pub mod kalloc;
 
+// Re-exports: former paths stay valid
+pub use phys::{mem_map, nvmem};
 #[cfg(feature = "frame_alloc_locking")]
-pub mod frames;
-
+pub use phys::frames;
 #[cfg(feature = "frame_alloc_lockfree")]
-pub mod frames_lf;
 
-pub mod nvmem;
-pub mod mem_map;
-pub mod shm;
-
-pub mod heap;
-pub mod stack;
-
-use core::sync::atomic::{AtomicUsize, Ordering};
 use x86_64::PhysAddr;
 use x86_64::structures::paging::PhysFrame;
 use x86_64::structures::paging::Size4KiB;
-use x86_64::structures::paging::frame::PhysFrameRange;
 
-#[cfg(feature = "frame_alloc_lockfree")]
-use self::frames_lf as frames_impl;
 
-#[cfg(feature = "frame_alloc_locking")]
-use self::frames as frames_impl;
+// Re-exports keeping former import paths valid (will be removed later)
+pub use phys::frames_lf;
+pub use phys::{
+    alloc_frames, dump, frame_allocator_locked, free_frames, get_free_frames, get_total_free_frames, init, init_total_free_frames,
+};
+pub use virt::{addr_space, pages, shm, vma};
+pub use kalloc::{heap, stack};
+
 
 #[derive(PartialEq)]
 #[derive(Clone, Copy, Debug)]
@@ -35,54 +39,6 @@ pub enum MemorySpace {
 }
 
 pub const PAGE_SIZE: usize = 0x1000;
-
-
-static FREE_FRAMES: AtomicUsize = AtomicUsize::new(0);                   
-
-pub fn init_total_free_frames() {
-    FREE_FRAMES.store(get_total_free_frames(), Ordering::SeqCst);
-}
-
-pub fn get_free_frames() -> usize {
-    FREE_FRAMES.load(Ordering::SeqCst)
-}
-
-
-// ### Wrapper functions for the page frame allocator in `frames.rs` or `frames_lf.rs` (news lockfree implementation) ###
-
-/// Wrapper function
-pub fn init() {
-    frames_impl::init();
-}
-
-/// Wrapper function
-pub fn dump() {
-    frames_impl::dump();
-}
-
-/// Wrapper function
-/// Allocate `frame_count` contiguous page frames.
-pub fn alloc_frames(frame_count: usize) -> PhysFrameRange {
-    FREE_FRAMES.fetch_sub(frame_count, Ordering::SeqCst);
-    frames_impl::alloc(frame_count)
-}
-
-/// Wrapper function
-/// Free a contiguous range of page `frames`.
-pub fn free_frames(frames: PhysFrameRange) {
-    FREE_FRAMES.fetch_add((frames.end - frames.start) as usize, Ordering::SeqCst);
-    frames_impl::free(frames);
-}
-
-/// Wrapper function
-pub fn frame_allocator_locked() -> bool {
-    frames_impl::allocator_locked()
-}
-
-/// Wrapper function
-pub fn get_total_free_frames() -> usize {
-    frames_impl::get_total_free_frames()
-}
 
 
 /// Helper function to convert a u64 address to a PhysFrame.

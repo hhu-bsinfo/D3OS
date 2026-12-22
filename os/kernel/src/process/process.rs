@@ -18,7 +18,7 @@ use crate::process::core_local_storage::scheduler;
 use crate::process::scheduler;
 use crate::{network, now, process_manager, timer};
 use crate::memory::pages::Paging;
-use crate::memory::vmm::VirtualAddressSpace;
+use crate::memory::addr_space::VirtualAddressSpace;
 use core::sync::atomic::AtomicU64;
 
 static UUID_CONTEXT: Mutex<ContextV7> = Mutex::new(ContextV7::new());

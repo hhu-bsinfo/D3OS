@@ -15,7 +15,7 @@ use x86_64::structures::paging::frame::PhysFrameRange;
 use x86_64::structures::paging::Page;
 use x86_64::VirtAddr;
 
-use crate::memory::{vmm, MemorySpace};
+use crate::memory::{addr_space, MemorySpace};
 use crate::memory::vma::VmaType;
 use crate::process::core_local_storage::scheduler;
 use crate::process::process::Process;
@@ -43,7 +43,7 @@ impl ProcessManager {
     /// Create a new process
     pub fn create_process(&mut self, name: String) -> Arc<Process> {
         let kernel_process = self.kernel_process().expect("No kernel process found!");
-        let paging = vmm::clone_address_space(&kernel_process.virtual_address_space);
+        let paging = addr_space::clone_address_space(&kernel_process.virtual_address_space);
         let process = Arc::new(Process::new(paging, name));
         self.active_processes.push(Arc::clone(&process));
         process
@@ -56,7 +56,7 @@ impl ProcessManager {
             panic!("Kernel process already exists!");
         }
 
-        let paging = vmm::create_kernel_address_space();
+        let paging = addr_space::create_kernel_address_space();
         let kernel_process = Arc::new(Process::new_kernel(paging));
         self.active_processes.push(Arc::clone(&kernel_process));
 
