@@ -547,6 +547,9 @@ impl Scheduler {
                     ready_state.ready_queue.push_front(thread);
                     inc_rq_len();
                 },
+                Where::ReadyQueue => {
+                    ready_state.ready_queue.push_front(thread);
+                },
                 _ => {},
             }
 
